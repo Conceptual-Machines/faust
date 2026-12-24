@@ -65,6 +65,19 @@ extern FILE* FAUSTin;
 extern int FAUSTlineno;
 extern const char* FAUSTfilename;
 
+// Parsing reports errors by throwing, so the cleanup is done in destructors.
+
+// Resets the lexer, which otherwise starts the next parse in the state the error left it in,
+// inside a comment for instance.
+struct LexerCleanup {
+    ~LexerCleanup() { FAUSTlex_destroy(); }
+};
+
+struct FileCloser {
+    FILE* fFile;
+    ~FileCloser() { fclose(fFile); }
+};
+
 /**
  * Checks an argument list for containing only
  * standard identifiers, no patterns and
@@ -272,11 +285,10 @@ Tree SourceReader::parseFile(const char* fname)
         
         // Try to open local file
         string fullpath1;
-        FILE* tmp_file = FAUSTin = fopenSearch(FAUSTfilename, fullpath1); // Keep file to properly close it
+        FAUSTin = fopenSearch(FAUSTfilename, fullpath1);
         if (FAUSTin) {
-            Tree res = parseLocal(fullpath1.c_str());
-            fclose(tmp_file);
-            return res;
+            FileCloser closer{FAUSTin}; // parseLocal resets FAUSTin
+            return parseLocal(fullpath1.c_str());
         } else {
         #ifdef EMCC
             // Try to open with the complete URL
@@ -316,8 +328,8 @@ Tree SourceReader::parseDefinitionsString(const std::string& code, const char* n
     FAUSTfilename = name;
     gGlobal->gFunMDSet.clear();
     FAUST_scan_string(code.c_str());
+    LexerCleanup cleanup;
     int r = FAUSTparse();
-    FAUSTlex_destroy();
     if (r || FAUSTerr > 0) {
         stringstream error;
         error << "ERROR : cannot parse " << name << " '" << code << "'" << endl;
@@ -328,6 +340,7 @@ Tree SourceReader::parseDefinitionsString(const std::string& code, const char* n
 
 Tree SourceReader::parseLocal(const char* fname)
 {
+    LexerCleanup cleanup;
     int r = FAUSTparse();
     stringstream error;
 
@@ -339,8 +352,6 @@ Tree SourceReader::parseLocal(const char* fname)
         error << "ERROR : parse code = " << FAUSTerr << endl;
         throw faustexception(error.str());
     }
-
-    FAUSTlex_destroy();
 
     // We have parsed a valid file
     checkName();
